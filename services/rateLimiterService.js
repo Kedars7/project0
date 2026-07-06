@@ -1,6 +1,8 @@
 const redisClient = require('../config/redis');
 const cacheService = require('./cacheService');
 
+const BUCKET_TTL = 24 * 60 * 60;
+
 const createRateLimitError = (message, statusCode) => {
     const error = new Error(message);
     error.statusCode = statusCode;
@@ -37,6 +39,8 @@ const checkRateLimit = async (clientId) => {
         tokens,
         lastRefill: now
     });
+
+    await redisClient.expire(bucketKey, BUCKET_TTL);
 
     return {
         allowed,

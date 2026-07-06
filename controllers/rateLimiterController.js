@@ -1,20 +1,19 @@
 const rateLimiterService = require('../services/rateLimiterService.js');
 
 const checkRateLimit = async (req, res) => {
+    try {
+        const { clientId } = req.body || {};
+        const result = await rateLimiterService.checkRateLimit(clientId);
 
-        const { clientId } = req.body;
-        try {
-            const result = await rateLimiterService.checkRateLimit(clientId);
-            res.status(200).json({
-                result
-            })
-        }
-        catch(error) {
-            res.status(500).json({
-                message: 'Error checking rate limit',
-                error: error.message
-            })
-        }
+        return res.status(200).json({ result });
+    } catch (error) {
+        const statusCode = error.statusCode || 500;
+
+        return res.status(statusCode).json({
+            message: statusCode === 500 ? 'Error checking rate limit' : error.message,
+            ...(statusCode === 500 && { error: error.message })
+        });
+    }
 
 };
 

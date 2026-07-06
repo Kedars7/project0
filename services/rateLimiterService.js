@@ -1,58 +1,48 @@
 const redisClient = require('../config/redis');
+const cacheService = require('./cacheService');
 
+const createRateLimitError = (message, statusCode) => {
+    const error = new Error(message);
+    error.statusCode = statusCode;
+    return error;
+};
 
 const checkRateLimit = async (clientId) => {
-    // Implementation for checking rate limit
-
-    const config = await getClientConfig(clientId);
-
-    const CAPACITY = config.capacity;
-    const REFILL_RATE = config.refillRate;
-
-    const bucketKey = `bucket:${clientId}`;
-
+    const normalizedClientId = typeof clientId === 'string' ? clientId.trim() : clientId;
+    const { capacity, refillRate } = await cacheService.getClientConfig(normalizedClientId);
+    const bucketKey = `bucket:${normalizedClientId}`;
     const bucket = await redisClient.hGetAll(bucketKey);
-
-    if(!bucket || Object.keys(bucket).length === 0) {
-        const now = Date.now();
-
-        await redisClient.hSet(bucketKey, {
-            tokens: CAPACITY,
-            lastRefill: now
-        });
-
-        return {
-        allowed: true,
-        remaining: CAPACITY - 1
-    };
-    }
-
-    let tokens = Number(bucket.tokens);
-    let lastRefill = Number(bucket.lastRefill);
     const now = Date.now();
 
-    const elapsedTime = (now - lastRefill) / 1000;
-    const tokensToAdd = Math.floor(elapsedTime * REFILL_RATE);
-    tokens = Math.min(CAPACITY, tokens + tokensToAdd);
-    lastRefill = now;
+    let tokens = capacity;
 
-    if(tokens < 1) {
-        return {
-            allowed: false,
-            remaining: 0
+    if (bucket && Object.keys(bucket).length > 0) {
+        const storedTokens = Number(bucket.tokens);
+        const lastRefill = Number(bucket.lastRefill);
+
+        // Invalid or stale bucket data is safely reset using the current client config.
+        if (Number.isFinite(storedTokens) && Number.isFinite(lastRefill)) {
+            const elapsedSeconds = Math.max(0, now - lastRefill) / 1000;
+            tokens = Math.min(capacity, storedTokens + (elapsedSeconds * refillRate));
         }
     }
 
-        tokens--;
+    const allowed = tokens >= 1;
 
-        await redisClient.hSet(bucketKey, {
-            tokens,
-            lastRefill
-        });
+    if (allowed) {
+        tokens -= 1;
+    }
 
+    await redisClient.hSet(bucketKey, {
+        tokens,
+        lastRefill: now
+    });
 
-    return { allowed: true, remaining: tokens }; // Example response
-}
+    return {
+        allowed,
+        remaining: Math.max(0, Math.floor(tokens))
+    };
+};
 
 module.exports = {
     checkRateLimit
